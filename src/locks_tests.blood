@@ -98,6 +98,23 @@ test "hidden characters in code and workflows" {
     // Prose, a byte order mark, joined emoji, joined Persian and the Scottish flag are ordinary.
     let fine = look([("README.md", "\u{202E}x\n"), ("src/a.blood", "\u{FEFF}namespace a\n// 👩\u{200D}💻 می\u{200C}خواهم \u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\n")])?
     assert outcome(fine, rule) == "passed"
+    // Real subdivision flag tag sequences (2..5 lowercase ASCII/digit tags ending in U+E007F) stay allowed.
+    let scotland = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}\n")])?
+    assert outcome(scotland, rule) == "passed"
+    // A black flag must not hide arbitrary tag payloads, non-subdivision tags, or tags after U+E007F.
+    let after_cancel = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{E0061}\n")])?
+    assert outcome(after_cancel, rule) == "failed"
+    let unterminated = look([("src/a.blood", "// \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\n")])?
+    assert outcome(unterminated, rule) == "failed"
+    let too_long = look([("src/a.blood", "// \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}\n")])?
+    assert outcome(too_long, rule) == "failed"
+    let with_space = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0020}\u{E0062}\u{E007F}\n")])?
+    assert outcome(with_space, rule) == "failed"
+    let empty_flag = look([("src/a.blood", "// \u{1F3F4}\u{E007F}\n")])?
+    assert outcome(empty_flag, rule) == "failed"
+    // A second tag run on a later line after a black flag must still be flagged.
+    let next_line = look([("src/a.blood", "// \u{1F3F4}\nlet x = \"\u{E0041}\"\n")])?
+    assert outcome(next_line, rule) == "failed"
 }
 
 /// A list of tracked files with these names, as Git writes it.
