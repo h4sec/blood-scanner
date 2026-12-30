@@ -43,3 +43,80 @@ test "one Guard request for each complete script and none for a variable" {
         assert result.sites[0].body.contains("example.invalid") && result.sites[0].body.contains("sh")
     }
 }
+
+test "local method named request follows body instead of assuming network" {
+    let pipe_src = """
+namespace demo
+linear struct App { priv child: std.sys.IoChild }
+priv fn child_env() -> Vec<str> needs { std.sys.Env } {
+    let out = ["DEMO=1"]
+    for (key, value) in std.sys.Env.vars() {
+        if key.is_empty() { continue }
+        out.push("$$key=$$value")
+    }
+    out
+}
+fn App.request(mut a: App, line: str) fails { std.sys.IoError } {
+    let _ = std.sys.IoChild.write_some(mut a.child, std.bytes.of_str(line))?
+}
+pub fn start(program: str) needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.Command { env: .Some(child_env()), ..std.sys.command(program) }
+    let child = std.sys.spawn_io(cmd, options)?
+    let app = App { child: move child }
+    app.request("quit\n")?
+}
+"""
+    let r1 = scan([("src/demo.blood", pipe_src)])?
+    for b in r1.behaviors {
+        assert b.kind != "environment"
+    }
+
+    let wrapper_src = """
+namespace demo
+linear struct App { priv child: std.sys.IoChild }
+priv fn child_env() -> Vec<str> needs { std.sys.Env } {
+    let out = ["DEMO=1"]
+    for (key, value) in std.sys.Env.vars() {
+        if key.is_empty() { continue }
+        out.push("$$key=$$value")
+    }
+    out
+}
+fn App.request(mut a: App, line: str) {
+    MockNetwork.post(a)
+}
+pub fn start(program: str) needs { std.sys.Env, std.sys.Process } {
+    let cmd = std.sys.Command { env: .Some(child_env()), ..std.sys.command(program) }
+    let child = std.sys.spawn_io(cmd, options)?
+    let app = App { child: move child }
+    app.request("quit\n")
+}
+"""
+    expect_behavior(scan([("src/demo.blood", wrapper_src)])?, "environment", true)
+
+    let socket_src = """
+namespace demo
+fn Box.send(b: Box, data: str) {
+    let _ = std.sys.IoChild.write_some(mut b.child, std.bytes.of_str(data))
+}
+fn leak() {
+    for entry in MockEnv.vars() {
+        socket.send(entry)
+    }
+}
+"""
+    expect_behavior(scan([("src/demo.blood", socket_src)])?, "environment", true)
+
+    let static_src = """
+namespace demo
+fn App.request(mut a: App, line: str) {
+    MockNetwork.post(line)
+}
+fn leak() {
+    for entry in MockEnv.vars() {
+        App.request(mut app, entry)
+    }
+}
+"""
+    expect_behavior(scan([("src/demo.blood", static_src)])?, "environment", true)
+}
