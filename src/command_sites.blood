@@ -16,12 +16,48 @@ priv fn remember(mut out: CommandSites, path: str, line: u64, body: str) {
         if !args.starts_with("-c ") && !args.starts_with("-lc ") { continue }
         let flag = if args.starts_with("-lc ") { 3u64 } else { 2u64 }
         inner = args[flag..].trim().clone()
-        if inner.len() >= 2 && (inner.byte(0) == 39 || inner.byte(0) == 34) && inner.byte(0) == inner.byte(inner.len() - 1) {
+        if is_wrapped_quote(inner) {
             inner = inner[1..inner.len() - 1].clone()
         }
         break
     }
     out.sites.push(CommandSite { file: path.clone(), line, body: inner })
+}
+
+priv fn is_wrapped_quote(s: str) -> bool {
+    if s.len() < 2 { return false }
+    let q = s.byte(0)
+    if (q != 39 && q != 34) || s.byte(s.len() - 1) != q { return false }
+    let i: u64 = 1
+    let escaped = false
+    while i + 1 < s.len() {
+        let c = s.byte(i)
+        if q == 34 && escaped { escaped = false; i += 1; continue }
+        if q == 34 && c == 92 { escaped = true; i += 1; continue }
+        if c == q { return false }
+        i += 1
+    }
+    !(q == 34 && escaped)
+}
+
+priv fn ends_with_odd_backslash(part: str) -> bool {
+    let i = part.len()
+    let count: u64 = 0
+    while i > 0 && part.byte(i - 1) == 92 {
+        count += 1
+        i -= 1
+    }
+    (count & 1) == 1
+}
+
+priv fn is_docker_run(s: str) -> bool {
+    if s.len() <= 4 { return false }
+    let sep = s.byte(3)
+    if sep != 32 && sep != 9 { return false }
+    let b0 = s.byte(0) | 32
+    let b1 = s.byte(1) | 32
+    let b2 = s.byte(2) | 32
+    b0 == 114 && b1 == 117 && b2 == 110
 }
 
 priv struct Block {
@@ -43,7 +79,7 @@ priv fn add_line(mut block: Block, line: u64, part: str, folded: bool) {
     if block.text.len() + part.len() + 1 > 16384 { block.oversized = true; return }
     if block.line == 0 { block.line = line }
     else if !block.continued { block.text.push(if folded { " " } else { "\n" }) }
-    block.continued = part.ends_with("\\") && !part.ends_with("\\\\")
+    block.continued = ends_with_odd_backslash(part)
     if block.continued { block.text.push(part[0..part.len() - 1].clone()) }
     else { block.text.push(part) }
 }
@@ -84,7 +120,7 @@ priv fn read_build(mut out: CommandSites, f: ProjectFile) {
             } else { remember(mut out, f.path, line, body) }
         } else if docker {
             if block.continued { add_line(mut block, line, s, false) }
-            else if s.starts_with("RUN ") { add_line(mut block, line, s[4..], false) }
+            else if is_docker_run(s) { add_line(mut block, line, s[4..].trim(), false) }
             if !block.continued { flush_block(mut out, f.path, mut block) }
         } else if recipe {
             if skip_blank(raw, 0) == 0 && !block.continued { flush_block(mut out, f.path, mut block) }
