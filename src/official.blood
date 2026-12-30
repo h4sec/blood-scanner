@@ -4,7 +4,7 @@ namespace blood_scanner
 
 /// The compiler versions `OFFICIAL_PACKAGES` holds for, oldest first. It was measured with the last.
 /// An older one stays while every package it had still needs the same.
-pub const OFFICIAL_TOOLCHAINS: str = "0.0.27"
+pub const OFFICIAL_TOOLCHAINS: str = "0.0.28"
 
 /// `name|powers|native`, one package per line.
 const OFFICIAL_PACKAGES: str = r"
@@ -28,7 +28,7 @@ cbor||
 color||
 config|Env,Fs|
 crypto||
-crypto.openssl||native
+crypto.awslc||native
 csv||
 decimal||
 diff||native
@@ -110,8 +110,8 @@ text.font||
 time|Fs|
 timeline||
 tls|Fs|
+tls.awslc|Fs,Random|native
 tls.io|Fs,Net|
-tls.openssl|Fs,Random|native
 toml||
 tree_sitter|Random|
 trie||
