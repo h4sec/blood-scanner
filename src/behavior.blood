@@ -90,18 +90,38 @@ priv fn linker_setting(mut facts: Vec<Behavior>, path: str, line: u64, value: st
 
 priv fn check_native_behavior(f: ProjectFile, mut facts: Vec<Behavior>) {
     let startup = false
+    let entered = false
+    let depth: u64 = 0
     let line: u64 = 0
     for row in split_layers(f.text).code.lines() {
         line += 1
         let s = row.replace(" ", "")
-        if mentions(s, ["constructor", "DllMain(", "init_array"]) { startup = true }
+        if mentions(s, ["constructor", "DllMain(", "init_array"]) {
+            startup = true
+            entered = false
+            depth = 0
+        }
         if mentions(s, ["system(", "popen(", "execve(", "execl(", "posix_spawn(", "CreateProcess"]) {
             observed(mut facts, if startup { "native-startup" } else { "native-process" }, f.path, line, startup)
         }
         if mentions(s, ["connect(", "socket(", "getaddrinfo(", "curl_easy_perform("]) {
             observed(mut facts, "native-network", f.path, line, false)
         }
-        if s.contains("}") { startup = false }
+        if startup {
+            for i in 0..s.len() {
+                let b = s.byte(i)
+                if b == '{' {
+                    depth += 1
+                    entered = true
+                } else if b == '}' && depth > 0 {
+                    depth -= 1
+                }
+            }
+            if entered && depth == 0 {
+                startup = false
+                entered = false
+            }
+        }
     }
 }
 
@@ -162,7 +182,7 @@ pub fn inspect_behavior(mut snap: Snapshot, p: Project) -> Vec<Behavior> {
         if !path.ends_with(".blood") && base_name(path) != "package.lock" { continue }
         if path == "std.blood" || path.starts_with("std/") || (path.contains("/std/") && f.text.contains("namespace std.")) { observed(mut facts, "bundled-std", path, 1, true) }
         if !is_manifest_path(path) && base_name(path) != "workspace.blood" && base_name(path) != "package.lock" {
-            if !f.text.contains("@rpath/") && !f.text.contains("@loader_path/") { continue }
+            if !mentions(f.text, ["@rpath/", "@loader_path/", "@executable_path/", "$$ORIGIN/"]) { continue }
             let layers = split_layers(f.text)
             let offset: u64 = 0
             let line: u64 = 0
@@ -173,7 +193,7 @@ pub fn inspect_behavior(mut snap: Snapshot, p: Project) -> Vec<Behavior> {
                 let text = layers.text[offset..offset + raw.len()]
                 offset += raw.len() + 1
                 if mentions(code, ["linker:", "ld_flags:", "link_args:", "link_flags:", "@link(", ".linker(", ".link_args(", ".link_flags("]) { setting = true }
-                if setting && mentions(text, ["@loader_path/", "@rpath/"]) {
+                if setting && mentions(text, ["@loader_path/", "@rpath/", "@executable_path/", "$$ORIGIN/"]) {
                     linker_setting(mut facts, path, line, text)
                 }
                 if code.contains("]") || code.contains(")") || code.contains("}") { setting = false }

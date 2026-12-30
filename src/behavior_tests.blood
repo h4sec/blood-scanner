@@ -66,3 +66,41 @@ test "pass the command argument to Guard, never the code between two strings" {
     assert !sites.limited && sites.sites.len() == 1
     assert sites.sites[0].body == "echo hello"
 }
+
+test "native constructor stays active past inner blocks and ends at its closing brace" {
+    let c_src = """
+__attribute__((constructor))
+void sample(void) {
+    if (ready) {
+        init();
+    }
+    system(EXAMPLE_PLACEHOLDER);
+}
+void later(void) {
+    system(EXAMPLE_PLACEHOLDER);
+}
+"""
+    let r = scan([("native.c", c_src)])?
+    expect_behavior(r, "native-startup", true)
+    let saw_later = false
+    for b in r.behaviors {
+        if b.kind == "native-process" {
+            assert !b.review && b.line == 9
+            saw_later = true
+        }
+        if b.kind == "native-startup" {
+            assert b.review && b.line == 6
+        }
+    }
+    assert saw_later
+}
+
+test "blood source linker settings catch executable_path and ORIGIN" {
+    let cases: Vec<(str, str)> = [
+        ("src/link_exec.blood", "@link(ld_flags: [\"-Wl,-rpath,@executable_path/sample\"])"),
+        ("src/link_orig.blood", "@link(ld_flags: [\"-Wl,-rpath,$$ORIGIN/sample\"])"),
+    ]
+    for c in cases {
+        expect_behavior(scan([(c.0.clone(), c.1.clone())])?, "project-linker", true)
+    }
+}
