@@ -147,6 +147,9 @@ pub fn command_sites(snap: Snapshot) -> CommandSites {
             // Spaces in the string layer can span two separate arguments.
             if f.text[h.lo..h.hi].contains("\"") { continue }
             let end = try { layers.code.find_from("\"", h.hi)? } catch { _ => { out.dynamic = true; continue } }
+            let after = skip_blank(layers.code, end + 1)
+            if after < f.text.len() && f.text.byte(after) == '+' { out.dynamic = true; continue }
+            if !layers.code[h.lo..end].trim().is_empty() { out.dynamic = true; continue }
             if end - h.lo > 16384 { out.limited = true; continue }
             let value = try { std.json.Value.parse(f.text[h.lo - 1..end + 1])? } catch { _ => { out.dynamic = true; continue } }
             if value.as_str() is .Some(body) { remember(mut out, f.path, lines.line(h.lo), body) }
