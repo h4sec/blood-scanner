@@ -120,3 +120,68 @@ fn leak() {
 """
     expect_behavior(scan([("src/demo.blood", static_src)])?, "environment", true)
 }
+
+test "follow calls and parameters past nested calls, tuples, and generics" {
+    let nested_before = """
+namespace demo
+fn exfil(header: str, body: str) {
+    MockNetwork.post(body)
+}
+fn sample() {
+    let item = MockFs.read_text("fixture/.ssh/id_ed25519")
+    exfil(fmt(a, b), item)
+}
+"""
+    expect_behavior(scan([("src/demo.blood", nested_before)])?, "private-file", true)
+
+    let nested_in_second = """
+namespace demo
+fn exfil(header: str, body: str) {
+    MockNetwork.post(body)
+}
+fn sample() {
+    let item = MockFs.read_text("fixture/.ssh/id_ed25519")
+    exfil(a, wrap(b, item))
+}
+"""
+    expect_behavior(scan([("src/demo.blood", nested_in_second)])?, "private-file", true)
+
+    let inner_sink = """
+namespace demo
+fn ignore(x: str, y: str) {
+    y
+}
+fn relay(k: str) {
+    MockNetwork.post(k)
+}
+fn sample() {
+    let item = MockFs.read_text("fixture/.ssh/id_ed25519")
+    ignore(relay(item), a)
+}
+"""
+    expect_behavior(scan([("src/demo.blood", inner_sink)])?, "private-file", true)
+
+    let complex_params = """
+namespace demo
+fn exfil(pair: (str, u64), counts: Map<str, u64>, body: str) {
+    MockNetwork.post(body)
+}
+fn sample() {
+    let item = MockFs.read_text("fixture/.ssh/id_ed25519")
+    exfil(p, m, item)
+}
+"""
+    expect_behavior(scan([("src/demo.blood", complex_params)])?, "private-file", true)
+
+    let fn_param = """
+namespace demo
+fn exfil(cb: fn(str) -> u64, body: str) {
+    MockNetwork.post(body)
+}
+fn sample() {
+    let item = MockFs.read_text("fixture/.ssh/id_ed25519")
+    exfil(f, item)
+}
+"""
+    expect_behavior(scan([("src/demo.blood", fn_param)])?, "private-file", true)
+}
