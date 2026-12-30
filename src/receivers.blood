@@ -1,0 +1,160 @@
+/// Works out which type a name has inside one function, from its parameters and `let` lines.
+/// Blood has no imports, so a type without a dot is the package's own. Every answer has to be
+/// proven: a name that is bound twice, or in a way not read here, has no known type.
+namespace blood_scanner
+
+/// The package's own types, methods and constructors, for one owner each.
+pub struct OwnNames {
+    known: std.SecureMap<str, bool>,
+}
+
+pub fn OwnNames.new(key: std.crypto.SipKey) -> OwnNames { OwnNames { known: std.SecureMap.with_key(key) } }
+
+priv fn word_from(s: str, at: u64) -> str {
+    let end = at
+    while end < s.len() && is_word_byte(s.byte(end)) { end += 1 }
+    s[at..end].clone()
+}
+
+/// `Type.method` of a function header, or "" for a plain function.
+priv fn method_path(code: str) -> str {
+    let parts = code.split("fn ")
+    if parts.len() < 2 { return "" }
+    let path = parts[1].split("(")[0].trim()
+    if path.split(".").len() != 2 || path.contains("<") { return "" }
+    path.clone()
+}
+
+pub fn OwnNames.learn(mut names: OwnNames, owner: u64, code: str) {
+    let path = method_path(code)
+    if !path.is_empty() {
+        let parts = path.split(".")
+        names.known.insert("$owner:$path", true)
+        names.known.insert("$owner:.${parts[1]}", true)
+        let answers = code.split("-> ")
+        if answers.len() == 2 {
+            let made = word_from(answers[1], 0)
+            let after = answers[1][made.len()..].trim()
+            if made == parts[0] && (after.is_empty() || after.starts_with("{") || after.starts_with("needs ") || after.starts_with("fails ")) {
+                names.known.insert("$owner:$path=", true)
+            }
+        }
+        return
+    }
+    let parts = code.split("struct ")
+    if parts.len() == 2 && !code.contains("fn ") {
+        let name = word_from(parts[1], 0)
+        let after = parts[1][name.len()..].trim()
+        if after.is_empty() || after.starts_with("{") { names.known.insert("$owner:$name", true) }
+    }
+}
+
+/// Whether any type of the package has a method of this name.
+pub fn OwnNames.has_method(names: OwnNames, owner: u64, method: str) -> bool {
+    names.known.contains_str("$owner:.$method")
+}
+
+/// The name, with any fields before it, that a method is called on. `dot` is the last dot.
+pub fn receiver_before(code: str, dot: u64) -> str {
+    let start = dot
+    while start > 0 && (is_word_byte(code.byte(start - 1)) || code.byte(start - 1) == '.') { start -= 1 }
+    code[start..dot].clone()
+}
+
+/// The type a `let` gives its name, read from the text after that name.
+priv fn assigned_type(names: OwnNames, owner: u64, rest: str, cut: bool) -> str {
+    let value = rest.trim()
+    if !value.starts_with("= ") { return "" }
+    value = value[2..].trim()
+    let end: u64 = 0
+    while end < value.len() && (is_word_byte(value.byte(end)) || value.byte(end) == '.') { end += 1 }
+    let path = value[..end].clone()
+    let after = value[end..].trim()
+    // `cut` says a line after this one goes on with a dot, so the value is not the whole answer.
+    if path.is_empty() || cut { return "" }
+    if after.starts_with("{") { return if path.contains(".") { "" } else { path } }
+    if !after.starts_with("(") { return "" }
+    let depth: u64 = 0
+    let at: u64 = 0
+    while at < after.len() {
+        if after.byte(at) == '(' { depth += 1 }
+        if after.byte(at) == ')' {
+            depth -= 1
+            if depth == 0 { break }
+        }
+        at += 1
+    }
+    if at >= after.len() { return "" }
+    let left = after[at + 1..].trim()
+    if !left.is_empty() && left != "?" { return "" }
+    if !names.known.contains_str("$owner:$path=") { return "" }
+    path.split(".")[0].clone()
+}
+
+/// What one line says about the type of `name`: nothing, a type, or "" for a binding not read here.
+priv fn bound_type(names: OwnNames, row: FlowRow, name: str, cut: bool) -> Option<str> {
+    let code = row.code.clone()
+    let header = code.contains("fn ")
+    let answer: Option<str> = .None
+    let i: u64 = 0
+    while i < code.len() {
+        if !is_word_byte(code.byte(i)) { i += 1; continue }
+        let start = i
+        while i < code.len() && is_word_byte(code.byte(i)) { i += 1 }
+        if code[start..i] != name { continue }
+        if start > 0 && code.byte(start - 1) == '.' { continue }
+        if i < code.len() && code.byte(i) == '.' { continue }
+        let before = code[..start]
+        let found: Option<str> = .None
+        if header && i < code.len() && code.byte(i) == ':' {
+            // A type parameter can share the name of one of the package's types.
+            let generic = code.split("fn ")[1].split("(")[0].contains("<")
+            let rest = code[i + 1..].trim()
+            let declared = word_from(rest, 0)
+            let after = rest[declared.len()..].trim()
+            let whole = after.starts_with(",") || after.starts_with(")") || after.starts_with("= ")
+            found = .Some(if generic || !whole { "" } else { declared })
+        } else if before.trim().ends_with("let") {
+            found = .Some(assigned_type(names, row.owner, code[i..], cut))
+        } else if code.contains("=>") || code.contains(" is ") ||
+            (before.contains("let ") && !before.contains(" = ")) || (before.contains("for ") && !before.contains(" in ")) {
+            found = .Some("")
+        }
+        if found is .Some(next) {
+            if answer is .Some(earlier) {
+                if earlier != next { return .Some("") }
+            }
+            answer = .Some(next)
+        }
+    }
+    answer
+}
+
+/// Whether `name.method(...)` on line `at` calls a method this package wrote for its own type.
+pub fn OwnNames.calls_own(names: OwnNames, rows: [FlowRow], at: u64, name: str, method: str, mut budget: u64) -> bool {
+    if name.is_empty() || name.contains(".") || !names.has_method(rows[at].owner, method) { return false }
+    let own = "${rows[at].owner}:$name"
+    let by_type = names.known.contains_str(own) && names.known.contains_str("$own.$method")
+    let kind = ""
+    let cut = false
+    let i = at + 1
+    while i > 0 {
+        i -= 1
+        let row = rows[i]
+        if row.file != rows[at].file || row.scope != rows[at].scope { break }
+        let cost = 1 + row.code.len() / 256
+        if cost >= budget { budget = 0; return false }
+        budget -= cost
+        // A type parameter or a value can carry the name of one of the package's types.
+        if by_type && row.code.contains("fn ") && row.code.split("fn ")[1].split("(")[0].contains("<") { return false }
+        if bound_type(names, row, name, cut) is .Some(next) {
+            if next.is_empty() || (!kind.is_empty() && kind != next) { return false }
+            kind = next.clone()
+        }
+        if row.code.starts_with(".") { cut = true }
+        if row.code.contains("fn ") || row.code.starts_with("test ") { break }
+    }
+    if kind.is_empty() { return by_type }
+    names.known.contains_str("${rows[at].owner}:$kind") &&
+        names.known.contains_str("${rows[at].owner}:$kind.$method")
+}

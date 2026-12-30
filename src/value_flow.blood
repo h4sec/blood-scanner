@@ -27,35 +27,12 @@ priv fn function_name(code: str) -> str {
     first_name(parts[parts.len() - 1], 0)
 }
 
-priv fn is_method_decl(code: str) -> bool {
-    if !code.contains("fn ") { return false }
-    let declaration = code.split("fn ")[1].split("(")[0]
-    declaration.contains(".")
-}
-
 priv fn param_name(raw: str) -> str {
     let t = raw.trim()
     if t.starts_with("mut ") { t = t[4..t.len()].trim() }
     else if t.starts_with("move ") { t = t[5..t.len()].trim() }
     else if t.starts_with("priv ") { t = t[5..t.len()].trim() }
     first_name(t, 0)
-}
-
-priv fn receiver_name_before(code: str, dot_pos: u64) -> str {
-    if dot_pos == 0 { return "" }
-    let end = dot_pos
-    let start = end
-    while start > 0 && is_word_byte(code.byte(start - 1)) { start -= 1 }
-    if start == end { return "" }
-    code[start..end].clone()
-}
-
-priv fn is_network_receiver(name: str) -> bool {
-    let lower = name.lower()
-    if any_of(lower, ["socket", "http", "client", "network", "tcp", "udp", "tls", "stream", "conn"]) {
-        return true
-    }
-    lower == "net" || lower == "req" || lower == "request"
 }
 
 priv fn identifies(s: str, name: str) -> bool {
@@ -112,12 +89,14 @@ priv fn source_kind(code: str, text: str) -> str {
     ""
 }
 
-priv fn leaves(code: str, kind: str) -> bool {
-    let process = any_of(code, ["Process.run(", "process.run(", "sys.run(", ".run_status(", ".command(", ".args(", ".spawn(", ".spawn_io(", ".shell_command(", "Process.exec(", "process.exec(", "Command.new(", "Process.start("])
-    if kind == "download-start" { return process }
-    if kind == "private-file" && process { return true }
-    if any_of(code, [".send(", ".send_bytes(", ".send_text(", ".request(", ".upload(", ".send_to(", ".send_from(", ".send_vectored2("]) { return true }
-    // Generic collection operations and environment lookups share HTTP method names.
+priv const SENDS: [str; 8] = [".send(", ".send_bytes(", ".send_text(", ".request(", ".upload(", ".send_to(", ".send_from(", ".send_vectored2("]
+
+priv fn starts_process(code: str) -> bool {
+    any_of(code, ["Process.run(", "process.run(", "sys.run(", ".run_status(", ".command(", ".args(", ".spawn(", ".spawn_io(", ".shell_command(", "Process.exec(", "process.exec(", "Command.new(", "Process.start("])
+}
+
+/// Generic collection operations and environment lookups share HTTP method names.
+priv fn calls_http(code: str) -> bool {
     for receiver in ["Http", "Client", "Network", "http", "client", "request", "Request", "network"] {
         if !code.contains(receiver) { continue }
         for method in ["get", "post", "put", "patch", "delete", "execute", "head", "get_bytes", "get_text"] {
@@ -127,30 +106,26 @@ priv fn leaves(code: str, kind: str) -> bool {
     false
 }
 
-priv fn leaves_in_scope(code: str, owner: u64, kind: str, local_methods: std.SecureMap<str, bool>) -> bool {
-    let process = any_of(code, ["Process.run(", "process.run(", "sys.run(", ".run_status(", ".command(", ".args(", ".spawn(", ".spawn_io(", ".shell_command(", "Process.exec(", "process.exec(", "Command.new(", "Process.start("])
+priv fn leaves(code: str, kind: str) -> bool {
+    let process = starts_process(code)
     if kind == "download-start" { return process }
-    if kind == "private-file" && process { return true }
-    for sink in [".send(", ".send_bytes(", ".send_text(", ".request(", ".upload(", ".send_to(", ".send_from(", ".send_vectored2("] {
+    (kind == "private-file" && process) || any_of(code, SENDS) || calls_http(code)
+}
+
+/// The same question for one line, where a sending name may be the package's own method.
+priv fn row_leaves(names: OwnNames, rows: [FlowRow], at: u64, kind: str, mut budget: u64) -> bool {
+    let code = rows[at].code.clone()
+    if !leaves(code, kind) { return false }
+    if kind == "download-start" || (kind == "private-file" && starts_process(code)) || calls_http(code) { return true }
+    for sink in SENDS {
         let method = sink[1..sink.len() - 1]
-        let is_local = local_methods.contains_str("$owner:$method")
         let from: u64 = 0
-        while from + sink.len() <= code.len() {
-            match (try code.find_from(sink, from)) {
-                .Ok(pos) => {
-                    if !is_local || is_network_receiver(receiver_name_before(code, pos)) {
-                        return true
-                    }
-                    from = pos + 1
-                }
-                .Err(_) => break
-            }
-        }
-    }
-    for receiver in ["Http", "Client", "Network", "http", "client", "request", "Request", "network"] {
-        if !code.contains(receiver) { continue }
-        for method in ["get", "post", "put", "patch", "delete", "execute", "head", "get_bytes", "get_text"] {
-            if code.contains("$receiver.$method(") { return true }
+        while (try code.find_from(sink, from)) is .Ok(dot) {
+            let on = receiver_before(code, dot)
+            // `fn Type.send(` declares the method and sends nothing.
+            let declares = code[..dot - on.len()].trim().ends_with("fn")
+            if !declares && !names.calls_own(rows, at, on, method, mut budget) { return true }
+            from = dot + 1
         }
     }
     false
@@ -162,7 +137,8 @@ priv fn enqueue(mut work: Vec<Taint>, scope: str, name: str) {
     work.push(Taint { scope: scope.clone(), name: name.clone() })
 }
 
-priv fn follow_call(row: FlowRow, name: str, local_methods: std.SecureMap<str, bool>, mut work: Vec<Taint>) {
+priv fn follow_call(names: OwnNames, rows: [FlowRow], index: u64, name: str, mut work: Vec<Taint>, mut budget: u64) {
+    let row = rows[index]
     let code = row.code.clone()
     let i: u64 = 0
     while i < code.len() {
@@ -171,20 +147,24 @@ priv fn follow_call(row: FlowRow, name: str, local_methods: std.SecureMap<str, b
         while start > 0 && is_word_byte(code.byte(start - 1)) { start -= 1 }
         if start == i || i - start > 128 { i += 1; continue }
         let callee = code[start..i].clone()
-        if (callee == row.scope && code.contains("fn ")) || (start > 0 && code.byte(start - 1) == '.' && (callee == "push" || callee == "insert" || callee == "extend" || callee == "append")) { i += 1; continue }
-        let is_dot_local = start > 0 && code.byte(start - 1) == '.' && local_methods.contains_str("${row.owner}:$callee")
-        let recv = if is_dot_local { receiver_name_before(code, start - 1) } else { "" }
-        let is_local_method = is_dot_local && !recv.is_empty() && !(recv.byte(0) >= 'A' && recv.byte(0) <= 'Z')
-        if is_local_method && identifies(recv, name) {
-            enqueue(mut work, callee, "#0")
-        }
+        let dotted = start > 0 && code.byte(start - 1) == '.'
+        if (callee == row.scope && code.contains("fn ")) || (dotted && (callee == "push" || callee == "insert" || callee == "extend" || callee == "append")) { i += 1; continue }
+        // `value.method(x)` hands over the value first and x second. `Type.method(value, x)` and
+        // `namespace.function(x)` count from the first argument. Without proof, follow both.
+        let on = if dotted && names.has_method(row.owner, callee) { receiver_before(code, start - 1) } else { "" }
+        let last = on.split(".")[on.split(".").len() - 1].clone()
+        let method = dotted && names.has_method(row.owner, callee) && (last.is_empty() || !(last.byte(0) >= 'A' && last.byte(0) <= 'Z'))
+        let proven = method && names.calls_own(rows, index, on, callee, mut budget)
+        if method && identifies(on, name) { enqueue(mut work, callee, "#0") }
         let arg: u64 = 0
         let lo = i + 1
         let j = lo
         while j < code.len() && arg < 32 {
             if code.byte(j) == ',' || code.byte(j) == ')' {
-                let param_idx = if is_local_method { arg + 1 } else { arg }
-                if identifies(code[lo..j], name) { enqueue(mut work, callee, "#$param_idx") }
+                if identifies(code[lo..j], name) {
+                    if method { enqueue(mut work, callee, "#${arg + 1}") }
+                    if !proven { enqueue(mut work, callee, "#$arg") }
+                }
                 if code.byte(j) == ')' { break }
                 arg += 1
                 lo = j + 1
@@ -195,7 +175,7 @@ priv fn follow_call(row: FlowRow, name: str, local_methods: std.SecureMap<str, b
     }
 }
 
-priv fn trace_one(heads: std.SecureMap<str, u64>, local_methods: std.SecureMap<str, bool>, rows: [FlowRow], origin: u64, p: Project, mut facts: Vec<Behavior>, mut budget: u64) {
+priv fn trace_one(heads: std.SecureMap<str, u64>, names: OwnNames, rows: [FlowRow], origin: u64, p: Project, mut facts: Vec<Behavior>, mut budget: u64) {
     let source = rows[origin]
     let work: Vec<Taint> = []
     work.push(Taint { scope: source.scope.clone(), name: source.binding.clone() })
@@ -239,8 +219,8 @@ priv fn trace_one(heads: std.SecureMap<str, u64>, local_methods: std.SecureMap<s
                 }
             }
             // Reading one setting from a snapshot does not forward the whole environment.
-            if source.origin == "environment" && row.code.contains("EnvMap.get(") && !leaves_in_scope(row.code, source.owner, source.origin, local_methods) { continue }
-            if leaves_in_scope(row.code, source.owner, source.origin, local_methods) {
+            if source.origin == "environment" && row.code.contains("EnvMap.get(") && !row_leaves(names, rows, i, source.origin, mut budget) { continue }
+            if row_leaves(names, rows, i, source.origin, mut budget) {
                 facts.push(Behavior {
                     kind: source.origin.clone(), file: p.sources[source.file].path.clone(), line: source.line,
                     destination_file: p.sources[row.file].path.clone(), destination_line: row.line,
@@ -255,7 +235,7 @@ priv fn trace_one(heads: std.SecureMap<str, u64>, local_methods: std.SecureMap<s
             if (row.tail && row.binding.is_empty() && !row.code.ends_with("{")) || row.code.starts_with("return ") || row.code.contains("{ return ") {
                 enqueue(mut work, row.scope, "@return")
             }
-            if !result && !current.name.is_empty() { follow_call(row, current.name, local_methods, mut work) }
+            if !result && !current.name.is_empty() { follow_call(names, rows, i, current.name, mut work, mut budget) }
         }
     }
 }
@@ -353,13 +333,11 @@ pub fn trace_values(key: std.crypto.SipKey, p: Project, mut facts: Vec<Behavior>
     // Index local references by function. Only a returned value needs a search
     // for callers throughout the project.
     let heads: std.SecureMap<str, u64> = std.SecureMap.with_key(key)
-    let local_methods: std.SecureMap<str, bool> = std.SecureMap.with_key(key)
+    let own = OwnNames.new(key)
     let n = rows.len()
     while n > 0 {
         n -= 1
-        if is_method_decl(rows[n].code) {
-            local_methods.insert("${rows[n].owner}:${rows[n].scope}", true)
-        }
+        own.learn(rows[n].owner, rows[n].code)
         let name = rows[n].scope.clone()
         let next = heads.get_cloned_str(name) ?? rows.len()
         rows[n].next = next
@@ -368,7 +346,7 @@ pub fn trace_values(key: std.crypto.SipKey, p: Project, mut facts: Vec<Behavior>
     let budget: u64 = 2000000
     for index in origins {
         if facts.len() >= 256 || budget == 0 { return false }
-        trace_one(heads, local_methods, rows, index, p, mut facts, mut budget)
+        trace_one(heads, own, rows, index, p, mut facts, mut budget)
     }
     complete && budget > 0 && facts.len() < 256
 }

@@ -1,0 +1,45 @@
+/// A method declared in the package is followed only when the value it is called on is known to
+/// be that package's own type. Anything else with a sending name still counts as leaving.
+namespace blood_scanner
+
+priv const BOX: str = "namespace demo\nstruct Box { priv kept: u64 }\nfn Box.new() -> Box { Box { kept: 0 } }\nfn Box.send(mut b: Box, data: str) { b.kept += data.len() }\n"
+
+priv fn sends(body: str) -> bool fails { ScanFault } {
+    let r = scan([("src/demo.blood", "${BOX.clone()}$body")])?
+    for b in r.behaviors { if b.kind == "environment" { return true } }
+    false
+}
+
+priv fn loop_over(name: str) -> str { "    for entry in MockEnv.vars() { $name.send(entry) }\n}\n" }
+
+test "a sending name on an own type is followed into its body" {
+    assert !sends("fn keep(mut outbox: Box) {\n${loop_over("outbox")}")?
+    assert !sends("fn keep() {\n    let outbox = Box { kept: 0 }\n${loop_over("outbox")}")?
+    assert !sends("fn keep() {\n    let outbox = Box.new()\n${loop_over("outbox")}")?
+    assert !sends("fn keep() {\n    let client = Box.new()\n${loop_over("client")}")?
+    assert !sends("fn keep(mut outbox: Box) {\n    for entry in MockEnv.vars() { Box.send(mut outbox, entry) }\n}\n")?
+}
+
+test "an own method does not hide the same name on another value" {
+    assert sends("fn keep(mut outbox: other.Sender) {\n${loop_over("outbox")}")?
+    assert sends("fn keep() {\n${loop_over("outbox")}")?
+    assert sends("fn keep() {\n    let outbox = other.Sender.open()\n${loop_over("outbox")}")?
+    assert sends("fn keep() {\n    let outbox = Box { kept: 0 }.inner\n${loop_over("outbox")}")?
+    assert sends("fn keep() {\n    let outbox = Box.new().inner\n${loop_over("outbox")}")?
+    assert sends("fn keep() {\n    let outbox = Box.open()\n${loop_over("outbox")}")?
+    assert sends("fn keep<Box: other.Sender>(mut outbox: Box) {\n${loop_over("outbox")}")?
+    assert sends("fn keep(mut holder: Box) {\n${loop_over("holder.outbox")}")?
+    assert sends("fn keep<Box: other.Sender>(mut outbox: Box) {\n    for entry in MockEnv.vars() { Box.send(mut outbox, entry) }\n}\n")?
+    assert sends("fn Box.send_text(mut b: Box, data: str) { b.kept += 1 }\nfn keep(mut outbox: Box) {\n    for entry in MockEnv.vars() { outbox.send(entry); line.send_text(entry) }\n}\n")?
+}
+
+test "a second value under the same name keeps the call visible" {
+    assert sends("fn keep(mut outbox: other.Sender) {\n    if ready { let outbox = Box.new() }\n${loop_over("outbox")}")?
+    assert sends("fn keep(all: Many) {\n    let outbox = Box.new()\n    for outbox in all.senders() { ready() }\n${loop_over("outbox")}")?
+    assert sends("fn keep(found: Many) {\n    let outbox = Box.new()\n    if found.one is .Some(outbox) { ready() }\n${loop_over("outbox")}")?
+}
+
+test "arguments of a call on an unknown value still reach a function of that name" {
+    let src = "namespace demo\nstruct Box { priv kept: u64 }\nfn Box.relay(b: Box, data: str) { b.keep(data) }\nfn relay(data: str) { MockNetwork.post(data) }\nfn keep() {\n    for entry in MockEnv.vars() { demo.relay(entry) }\n}\n"
+    expect_behavior(scan([("src/demo.blood", src)])?, "environment", true)
+}
