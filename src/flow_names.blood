@@ -107,8 +107,24 @@ priv fn declared(rows: [FlowRow], at: u64, on: str, kinds: [str], mut budget: u6
                 if names_type(row.code[start + binding.len()..], kinds) { same += 1 } else { other += 1 }
             }
         }
+        let from: u64 = 0
+        while (try row.code.find_from(on, from)) is .Ok(start) {
+            let after = start + on.len()
+            from = start + 1
+            if start > 0 && (is_word_byte(row.code.byte(start - 1)) || row.code.byte(start - 1) == '.') { continue }
+            if after < row.code.len() && is_word_byte(row.code.byte(after)) { continue }
+            let prev = row.code[..start].trim()
+            if prev.ends_with("let") || prev.ends_with("mut") { continue }
+            let pos = after
+            while pos < row.code.len() && (row.code.byte(pos) == ' ' || row.code.byte(pos) == 9) { pos += 1 }
+            if pos < row.code.len() && row.code.byte(pos) == '=' && (pos + 1 >= row.code.len() || row.code.byte(pos + 1) != '=') {
+                if names_type(row.code[pos + 1..], kinds) { same += 1 } else { other += 1 }
+            }
+        }
         let pattern = row.code.contains("=>") || row.code.contains(" is ")
-        if row.code.contains("for $on ") || (pattern && row.code.contains("($on)")) { other += 1 }
+        let tuple_bind = (row.code.contains("let (") || row.code.contains("let mut (")) &&
+            (row.code.contains("($on,") || row.code.contains(", $on)") || row.code.contains(", $on,") || row.code.contains(",$on)") || row.code.contains(",$on,"))
+        if row.code.contains("for $on ") || (pattern && row.code.contains("($on)")) || tuple_bind { other += 1 }
         if row.code.contains("fn ") || row.code.starts_with("test ") { break }
     }
     (same, other)

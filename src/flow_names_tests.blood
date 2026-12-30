@@ -104,3 +104,24 @@ test "a queue inside the program sends nothing away, and its content is followed
         expect_behavior(scan([("src/demo.blood", "namespace demo\n$body\n")])?, "environment", true)
     }
 }
+
+test "reassigning or destructuring a queue variable stops treating send as local" {
+    let leaves = [
+        "fn sample() {\nlet ch = std.sync.Channel.new<str>(4)\nlet all = Env.vars()\nch = socket\nch.send(all)\n}",
+        "fn sample(mut ch: std.sync.Channel<str>, socket: Fd) {\nlet all = Env.vars()\nch = socket\nch.send(all)\n}",
+        "fn sample() {\nlet ch = std.sync.Channel.new<str>(4)\nlet all = Env.vars()\nlet (ch, other) = make_pair()\nch.send(all)\n}",
+        "fn sample(mut ch: ui.Cmds<Msg>, other: Fd) {\nlet all = Env.vars()\nlet (_, ch) = make_pair()\nch.send(all)\n}",
+    ]
+    for body in leaves {
+        expect_behavior(scan([("src/demo.blood", "namespace demo\n$body\n")])?, "environment", true)
+    }
+
+    let stays = [
+        "fn sample(mut ch: std.sync.Channel<str>, other: std.sync.Channel<str>) {\nlet all = Env.vars()\nif ch == other { ch.send(all) }\n}",
+        "fn sample() {\nlet ch = std.sync.Channel.new<str>(4)\nlet all = Env.vars()\nch = std.sync.Channel.new<str>(8)\nch.send(all)\n}",
+    ]
+    for body in stays {
+        let r = scan([("src/demo.blood", "namespace demo\nfn other_fn(fd: Fd) { std.sys.Net.send(fd, hello) }\n$body\n")])?
+        assert r.behaviors.is_empty()
+    }
+}
