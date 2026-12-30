@@ -11,12 +11,10 @@ pub struct HiddenText {
 pub fn hidden_text(text: str) -> Vec<HiddenText> {
     let out: Vec<HiddenText> = []
     let b = std.bytes.of_str(text)
-    let flag = false
     let i: u64 = 0
     while i + 2 < b.len() {
         let c = b[i]
         if c < 0xE2u8 {
-            flag = false
             i += 1
             continue
         }
@@ -36,15 +34,44 @@ pub fn hidden_text(text: str) -> Vec<HiddenText> {
             continue
         }
         if c == 0xF3u8 && b[i + 1] == 0xA0u8 && (b[i + 2] == 0x80u8 || b[i + 2] == 0x81u8) {
-            if !flag { out.push(HiddenText { at: i, what: "an invisible tag character" }) }
+            out.push(HiddenText { at: i, what: "an invisible tag character" })
             i += 4
             continue
         }
-        // U+1F3F4, the flag that tag characters may follow.
-        flag = c == 0xF0u8 && b[i + 1] == 0x9Fu8 && b[i + 2] == 0x8Fu8 && i + 3 < b.len() && b[std.num.min(i + 3, b.len() - 1)] == 0xB4u8
+        // U+1F3F4, the flag that a bounded subdivision tag sequence may follow.
+        if c == 0xF0u8 && b[i + 1] == 0x9Fu8 && b[i + 2] == 0x8Fu8 && i + 3 < b.len() && b[std.num.min(i + 3, b.len() - 1)] == 0xB4u8 {
+            let end = flag_tag_end(b, i + 4)
+            if end > 0 {
+                i = end
+                continue
+            }
+        }
         i += if c >= 0xF0u8 { 4 } else { 1 }
     }
     out
+}
+
+/// End byte offset (past U+E007F) of a subdivision flag tag sequence starting right after U+1F3F4:
+/// 2..=5 lowercase ASCII tag letters/digits (U+E0030..U+E0039, U+E0061..U+E007A) terminated by U+E007F.
+/// Returns 0 if the sequence is malformed, out of bounds, or unterminated.
+priv fn flag_tag_end(b: [u8], start: u64) -> u64 {
+    let pos = start
+    let count: u64 = 0
+    while pos + 3 < b.len() {
+        if b[pos] != 0xF3u8 || b[pos + 1] != 0xA0u8 { return 0 }
+        let b2 = b[pos + 2]
+        let b3 = b[pos + 3]
+        if b2 == 0x81u8 && b3 == 0xBFu8 {
+            return if count >= 2 && count <= 5 { pos + 4 } else { 0 }
+        }
+        let digit = b2 == 0x80u8 && b3 >= 0xB0u8 && b3 <= 0xB9u8
+        let lower = b2 == 0x81u8 && b3 >= 0xA1u8 && b3 <= 0xBAu8
+        if !digit && !lower { return 0 }
+        count += 1
+        if count > 5 { return 0 }
+        pos += 4
+    }
+    0
 }
 
 priv fn in_word(b: [u8], lo: u64, hi: u64) -> bool { lo > 0 && hi < b.len() && plain(b[lo - 1]) && plain(b[hi]) }

@@ -28,11 +28,11 @@ fn lock_says(entries: str) -> str fails { ScanFault } {
 }
 
 test "a lock file that agrees" {
-    assert lock_says("${thing("deps: [\"deep\"]")}${regex_entry("refs/tags/v0.0.26")}${locked("deep", "https://github.com/x/deep.git", "refs/tags/v2", "")}")? == ""
+    assert lock_says("${thing("deps: [\"deep\"]")}${regex_entry("refs/tags/v0.0.27")}${locked("deep", "https://github.com/x/deep.git", "refs/tags/v2", "")}")? == ""
 }
 
 test "missing, extra, edited and mismatched entries each show" {
-    let regex = regex_entry("refs/tags/v0.0.26")
+    let regex = regex_entry("refs/tags/v0.0.27")
     assert lock_says(regex)? == "0 `thing` is in `package.blood` and not in the lock file."
     assert lock_says("${thing("")}$regex${locked("ghost", "https://github.com/x/g.git", "refs/tags/v2", "")}")? == "19 `ghost` is in the lock file and nothing depends on it."
     let other = locked("thing", "https://github.com/evil/thing.git", "refs/tags/v1.0.0", "")
@@ -40,7 +40,7 @@ test "missing, extra, edited and mismatched entries each show" {
     let moved = locked("thing", "https://github.com/example/thing.git", "refs/tags/v1.0.1", "")
     assert lock_says("$moved$regex")? == "3 `thing` is locked to another tag."
     assert lock_says("${thing("path: \"sub\"")}$regex")? == "3 `thing` comes from another folder in the lock file."
-    assert lock_says("${thing("")}${regex_entry("refs/tags/v0.0.21")}")? == "11 `regex` is locked for another compiler version than the pinned 0.0.26."
+    assert lock_says("${thing("")}${regex_entry("refs/tags/v0.0.21")}")? == "11 `regex` is locked for another compiler version than the pinned 0.0.27."
     // Repositories in Git's newer object format have 64-character commits.
     assert lock_says("${std.text.replace(thing(""), SHA, "$SHA${SHA[..24]}")}$regex")? == ""
     assert lock_says("${std.text.replace(thing(""), SHA, "0d07ddcf")}$regex")? == "3 `thing` is locked without a full commit."
@@ -60,7 +60,7 @@ test "a commit in the manifest binds the lock file" {
 
 test "a lock file covers workspace members and nothing else" {
     let r = look([
-        ("workspace.blood", "Workspace { members: [\"cli\"], toolchain: \"0.0.26\" }\n"),
+        ("workspace.blood", "Workspace { members: [\"cli\"], toolchain: \"0.0.27\" }\n"),
         ("cli/package.blood", "Package { name: \"cli\", deps: [Dep { name: \"thing\", $GIT }] }\n"),
         ("sample/package.blood", "Package { name: \"sample\", deps: [Dep { name: \"other\", $GIT }] }\n"),
         ("package.lock", "Lock { deps: [\n${thing("")}] }\n"),
@@ -98,6 +98,23 @@ test "hidden characters in code and workflows" {
     // Prose, a byte order mark, joined emoji, joined Persian and the Scottish flag are ordinary.
     let fine = look([("README.md", "\u{202E}x\n"), ("src/a.blood", "\u{FEFF}namespace a\n// 👩\u{200D}💻 می\u{200C}خواهم \u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\n")])?
     assert outcome(fine, rule) == "passed"
+    // Real subdivision flag tag sequences (2..5 lowercase ASCII/digit tags ending in U+E007F) stay allowed.
+    let scotland = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}\n")])?
+    assert outcome(scotland, rule) == "passed"
+    // A black flag must not hide arbitrary tag payloads, non-subdivision tags, or tags after U+E007F.
+    let after_cancel = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0062}\u{E007F}\u{E0061}\n")])?
+    assert outcome(after_cancel, rule) == "failed"
+    let unterminated = look([("src/a.blood", "// \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\n")])?
+    assert outcome(unterminated, rule) == "failed"
+    let too_long = look([("src/a.blood", "// \u{1F3F4}\u{E0069}\u{E0067}\u{E006E}\u{E006F}\u{E0072}\u{E0065}\u{E007F}\n")])?
+    assert outcome(too_long, rule) == "failed"
+    let with_space = look([("src/a.blood", "// \u{1F3F4}\u{E0067}\u{E0020}\u{E0062}\u{E007F}\n")])?
+    assert outcome(with_space, rule) == "failed"
+    let empty_flag = look([("src/a.blood", "// \u{1F3F4}\u{E007F}\n")])?
+    assert outcome(empty_flag, rule) == "failed"
+    // A second tag run on a later line after a black flag must still be flagged.
+    let next_line = look([("src/a.blood", "// \u{1F3F4}\nlet x = \"\u{E0041}\"\n")])?
+    assert outcome(next_line, rule) == "failed"
 }
 
 /// A list of tracked files with these names, as Git writes it.

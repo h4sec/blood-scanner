@@ -4,7 +4,7 @@ namespace blood_scanner
 
 /// The compiler versions `OFFICIAL_PACKAGES` holds for, oldest first. It was measured with the last.
 /// An older one stays while every package it had still needs the same.
-pub const OFFICIAL_TOOLCHAINS: str = "0.0.26"
+pub const OFFICIAL_TOOLCHAINS: str = "0.0.27"
 
 /// `name|powers|native`, one package per line.
 const OFFICIAL_PACKAGES: str = r"
@@ -21,9 +21,8 @@ blas.cblas||native
 blood_core||
 bls||native
 brotli||
-bsqlite|Clock,Fs,Stdio|
-bsqlite.cabi|Clock,Fs,Stdio|native
-bsqlite.acid||
+bsqlite|Clock,Fs,Random,Stdio|
+bsqlite.cabi|Clock,Fs,Random,Stdio|native
 cache||
 cbor||
 color||
@@ -62,7 +61,15 @@ materials||
 math||
 math.tex||
 mcp||
+mcp.client||
+mcp.events||
+mcp.http|Clock,Fs,Net,Process,Random,Scheduler|
+mcp.oauth||
+mcp.process|Clock,Process|
+mcp.skills||
 mcp.stdio|Stdio|
+mcp.tasks||
+mcp.testing||
 md||
 merkle||
 mermaid||
@@ -94,11 +101,12 @@ sketch||
 snappy||
 sql|Clock|
 sql.pg|Clock,Fs,Net,Random|
-sql.sqlite|Clock,Fs,Stdio|
+sql.sqlite|Clock,Fs,Random,Stdio|
 svg||
 syntax||
 tar||
 terminal|Env|native
+text.font||
 time|Fs|
 timeline||
 tls|Fs|

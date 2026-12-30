@@ -11,23 +11,23 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install Blood 0.0.26
+    - name: Install Blood 0.0.27
       shell: bash
       env:
-        BLOOD_VERSION: "0.0.26"
+        BLOOD_VERSION: "0.0.27"
         GH_TOKEN: ${{ inputs.token }}
       run: |
         set -euo pipefail
         case "$RUNNER_OS-$RUNNER_ARCH" in
           Linux-X64)
             platform=linux-x86_64
-            sha256=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 ;;
+            sha256=cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a ;;
           Linux-ARM64)
             platform=linux-arm64
-            sha256=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870 ;;
+            sha256=ad4bcbe4fe12e65ca046b0d20f3ee0da6071c7149c9a466cf1626da9133971a8 ;;
           macOS-ARM64)
             platform=macos-arm64
-            sha256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 ;;
+            sha256=cc95dee3f8a31e936fe7514a99278d6b0498cbb72079a117b37cb08515e1ce2a ;;
           *)
             echo "::error::No Blood toolchain is pinned for $RUNNER_OS-$RUNNER_ARCH"
             exit 1 ;;
