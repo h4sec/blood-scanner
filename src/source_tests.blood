@@ -48,3 +48,17 @@ test "test blocks are found by the keyword, not by a mention" {
     assert inside(s.tests, s.code.find("if a")?)
     assert !inside(s.tests, s.code.find("latest")?)
 }
+
+test "bare dollar identifier interpolation stays in code layer" {
+    let s = split_layers(r#"let a = "https://example.invalid/$secret/$$kept/$1/end""#)
+    assert !s.malformed
+    assert s.code.len() == r#"let a = "https://example.invalid/$secret/$$kept/$1/end""#.len()
+    assert s.text.len() == s.code.len()
+    assert s.code.contains("secret")
+    assert !s.code.contains("kept")
+    assert !s.code.contains("end")
+    assert s.text.contains("https://example.invalid/")
+    assert s.text.contains("kept")
+    assert s.text.contains("end")
+    assert !s.text.contains("secret")
+}

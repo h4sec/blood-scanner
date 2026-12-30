@@ -38,6 +38,14 @@ pub fn is_word_byte(b: u8) -> bool {
 
 priv fn is_break(b: u8) -> bool { b == 10 || b == 13 }
 
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= '0' && b <= '9')
+}
+
 /// Moves `lo..hi` out of the code layer. `keep` puts it in the text layer.
 priv fn take(mut out: Layers, src: [u8], lo: u64, hi: u64, keep: bool) {
     let i = lo
@@ -90,6 +98,14 @@ priv fn scan_string(src: [u8], mut out: Layers, at: u64, block: bool, depth: u64
                 }
                 i = scan_code(src, mut out, i + 2, true, depth + 1)
                 start = i
+                continue
+            }
+            if is_ident_start(src[i + 1]) {
+                take(mut out, src, start, i + 1, true)
+                let end = i + 2
+                while end < src.len && is_ident_cont(src[end]) { end += 1 }
+                i = end
+                start = end
                 continue
             }
         }

@@ -81,6 +81,18 @@ priv fn observed(mut facts: Vec<Behavior>, kind: str, path: str, line: u64, revi
     facts.push(Behavior { kind: kind.clone(), file: path.clone(), line, review })
 }
 
+priv fn has_bare_origin(text: str, code: str) -> bool {
+    if text.len() != code.len() || text.len() < 8 { return false }
+    let i: u64 = 0
+    while i + 8 <= text.len() {
+        if text.byte(i) == '$' && text.byte(i + 7) == '/' && code[i + 1..i + 7] == "ORIGIN" {
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
 priv fn linker_setting(mut facts: Vec<Behavior>, path: str, line: u64, value: str) {
     if facts.len() >= 256 { return }
     let digest = std.crypto.Sha256.new()
@@ -193,7 +205,7 @@ pub fn inspect_behavior(mut snap: Snapshot, p: Project) -> Vec<Behavior> {
                 let text = layers.text[offset..offset + raw.len()]
                 offset += raw.len() + 1
                 if mentions(code, ["linker:", "ld_flags:", "link_args:", "link_flags:", "@link(", ".linker(", ".link_args(", ".link_flags("]) { setting = true }
-                if setting && mentions(text, ["@loader_path/", "@rpath/", "@executable_path/", "$$ORIGIN/"]) {
+                if setting && (mentions(text, ["@loader_path/", "@rpath/", "@executable_path/", "$$ORIGIN/"]) || has_bare_origin(text, raw)) {
                     linker_setting(mut facts, path, line, text)
                 }
                 if code.contains("]") || code.contains(")") || code.contains("}") { setting = false }
