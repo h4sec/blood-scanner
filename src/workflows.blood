@@ -134,11 +134,14 @@ pub fn is_action_path(path: str) -> bool {
     name == "action.yml" || name == "action.yaml"
 }
 
-priv fn is_commit_id(s: str) -> bool {
-    if s.len() != 40 { return false }
-    for i in 0..40 {
+priv fn is_hex_len(s: str, expected: u64, allow_upper: bool) -> bool {
+    if s.len() != expected { return false }
+    for i in 0..expected {
         let b = s.byte(i)
-        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')) { return false }
+        let digit = b >= '0' && b <= '9'
+        let lower = b >= 'a' && b <= 'f'
+        let upper = allow_upper && b >= 'A' && b <= 'F'
+        if !(digit || lower || upper) { return false }
     }
     true
 }
@@ -146,9 +149,18 @@ priv fn is_commit_id(s: str) -> bool {
 /// Whether a `uses:` value names code that cannot change.
 pub fn is_pinned_use(value: str) -> bool {
     if value.starts_with("./") || value.starts_with("../") { return true }
-    if value.starts_with("docker://") { return value.contains("@sha256:") }
+    if value.starts_with("docker://") {
+        return match last_at(value) {
+            .Some(at) => {
+                if at <= 9 { return false }
+                let after = value[at + 1..value.len()]
+                after.starts_with("sha256:") && is_hex_len(after[7..after.len()], 64, false)
+            },
+            .None => false,
+        }
+    }
     match last_at(value) {
-        .Some(at) => is_commit_id(value[at + 1..value.len()]),
+        .Some(at) => at > 0 && is_hex_len(value[at + 1..value.len()], 40, true),
         .None => false,
     }
 }
@@ -214,6 +226,19 @@ priv fn names_value(expression: str, name: str) -> bool {
     false
 }
 
+priv fn contains_inputs_ref(expression: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let hit = try { expression.find_from("inputs.", from)? } catch { std.NotFound { .. } => return false }
+        let end = hit + 7
+        let left = hit == 0 || !(is_word_byte(expression.byte(hit - 1)) || expression.byte(hit - 1) == '.')
+        let right = end < expression.len() && is_word_byte(expression.byte(end))
+        if left && right { return true }
+        from = end
+    }
+    false
+}
+
 /// The outside value an expression passes on, if any.
 priv fn outside_value(expression: str) -> Option<str> {
     for name in OUTSIDE_VALUES {
@@ -267,7 +292,7 @@ pub fn check_workflow(path: str, text: str, mut out: Ledger) fails { YamlRefused
                 for e in expressions(line) {
                     if outside_value(e) is .Some(name) {
                         out.find("WORKFLOW_SCRIPT_INJECTION", path, leaf.line + row, name, "The script contains `$name` directly.", "")
-                    } else if action && (e.starts_with("inputs.") || e.contains("(inputs.") || e.contains("|inputs.") || e.contains("&inputs.")) {
+                    } else if action && contains_inputs_ref(e) {
                         out.find("ACTION_INPUT_IN_SCRIPT", path, leaf.line + row, e, "The script contains `${clean_path(e)}` directly.", "")
                     }
                 }
