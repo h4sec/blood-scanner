@@ -74,12 +74,13 @@ priv fn flush_block(mut out: CommandSites, path: str, mut block: Block) {
     block = Block {}
 }
 
-priv fn add_line(mut block: Block, line: u64, part: str, folded: bool) {
+priv fn add_line(mut block: Block, line: u64, part: str, folded: bool, docker: bool = false) {
     if block.oversized { return }
     if block.text.len() + part.len() + 1 > 16384 { block.oversized = true; return }
     if block.line == 0 { block.line = line }
     else if !block.continued { block.text.push(if folded { " " } else { "\n" }) }
-    block.continued = ends_with_odd_backslash(part)
+    // Docker ends an instruction at two or more backslashes. A shell counts them in pairs.
+    block.continued = if docker { part.ends_with("\\") && !part.ends_with("\\\\") } else { ends_with_odd_backslash(part) }
     if block.continued { block.text.push(part[0..part.len() - 1].clone()) }
     else { block.text.push(part) }
 }
@@ -119,8 +120,8 @@ priv fn read_build(mut out: CommandSites, f: ProjectFile) {
                 }
             } else { remember(mut out, f.path, line, body) }
         } else if docker {
-            if block.continued { add_line(mut block, line, s, false) }
-            else if is_docker_run(s) { add_line(mut block, line, s[4..].trim(), false) }
+            if block.continued { add_line(mut block, line, s, false, true) }
+            else if is_docker_run(s) { add_line(mut block, line, s[4..].trim(), false, true) }
             if !block.continued { flush_block(mut out, f.path, mut block) }
         } else if recipe {
             if skip_blank(raw, 0) == 0 && !block.continued { flush_block(mut out, f.path, mut block) }
