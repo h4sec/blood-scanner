@@ -238,13 +238,21 @@ priv fn is_credential_file(path: str, text: str) -> bool {
         },
         ".netrc" | "_netrc" => {
             let next = false
+            let skip = false
             for line in text.lines() {
                 for word in line.replace("\t", " ").split(" ") {
-                    if word.trim().is_empty() { continue }
+                    let tok = word.trim()
+                    if tok.is_empty() { continue }
                     // A password can start with `#`, so only a lone one is a comment here.
-                    if word.starts_with("#") && (!next || word.trim() == "#") { break }
+                    if word.starts_with("#") && (!next || tok == "#") { break }
+                    if skip { skip = false; continue }
                     if next && holds_credential(word) { return true }
-                    next = !next && word.trim() == "password"
+                    if next { next = false; continue }
+                    if tok == "password" {
+                        next = true
+                    } else if tok == "machine" || tok == "login" || tok == "account" {
+                        skip = true
+                    }
                 }
             }
             false
@@ -262,9 +270,18 @@ priv fn is_credential_file(path: str, text: str) -> bool {
                     i += 1
                 }
                 let login = rest[..end]
-                let at = try { login.find("@")? } catch { _ => continue }
-                let colon = try { login.find(":")? } catch { _ => continue }
-                if colon < at && holds_credential(login[colon + 1..at]) { return true }
+                let at: u64 = 0
+                let found_at = false
+                for j in 0..login.len() {
+                    if login.byte(j) == '@' { at = j; found_at = true }
+                }
+                if !found_at { continue }
+                let colon: u64 = 0
+                let found_colon = false
+                for j in 0..at {
+                    if login.byte(j) == ':' { colon = j; found_colon = true; break }
+                }
+                if found_colon && holds_credential(login[colon + 1..at]) { return true }
             }
             false
         },
