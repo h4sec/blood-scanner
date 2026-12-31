@@ -406,4 +406,5 @@ test "git-credentials catches passwords starting with @ and netrc skips keyword 
     assert hits(scan([(".netrc", "machine example.com login ada password \\#\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
     assert hits(scan([(".netrc", "machine example.com login ada password \"\\\"\"\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
     assert hits(scan([(".netrc", "machine example.com login ada password #\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 0
+    assert hits(scan([(".netrc", "machine example.com login ada password \\ \n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
 }

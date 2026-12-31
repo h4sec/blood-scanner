@@ -275,8 +275,7 @@ priv fn netrc_has_password(text: str) -> bool {
         let tok = std.text.from_utf8_slice(buf.view_of()) ?? ""
         if skip { skip = false; continue }
         if next {
-            let bare = tok.trim()
-            if !bare.is_empty() && !is_placeholder(bare) { return true }
+            if !tok.is_empty() && !is_placeholder(tok.trim()) { return true }
             next = false
             continue
         }
