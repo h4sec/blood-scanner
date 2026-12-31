@@ -399,4 +399,11 @@ test "git-credentials catches passwords starting with @ and netrc skips keyword 
     netrc_qpw.push(r"${NETRC_PW}")
     netrc_qpw.push("\n")
     assert hits(scan([(".netrc", netrc_qpw)])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 0
+    assert hits(scan([(".netrc", "machine example.com login ada\" password S3cret\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "machine example.com login \"ada\nmachine\" password S3cret\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "# use \"ada\nmachine example.com password S3cret\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "machine example.com login #ada\npassword S3cret\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "machine example.com login ada password \\#\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "machine example.com login ada password \"\\\"\"\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 1
+    assert hits(scan([(".netrc", "machine example.com login ada password #\n")])?, "CREDENTIAL_FILE_COMMITTED", .Medium) == 0
 }
