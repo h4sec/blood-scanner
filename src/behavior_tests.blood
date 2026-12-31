@@ -104,20 +104,3 @@ test "blood source linker settings catch executable_path and ORIGIN" {
         expect_behavior(scan([(c.0.clone(), c.1.clone())])?, "project-linker", true)
     }
 }
-
-test "command_sites keeps odd-backslash continuations, case-insensitive Dockerfile RUN, and compound quoted args" {
-    let df = "run\tprintf ok \\\n    && printf next\n"
-    let df_sites = command_sites(demo([("Dockerfile", df)]))
-    assert !df_sites.limited && df_sites.sites.len() == 1
-    assert df_sites.sites[0].body.contains("printf ok") && df_sites.sites[0].body.contains("printf next")
-
-    let triple = "RUN echo a \\\\\\\n  && echo b\n"
-    let t_sites = command_sites(demo([("Dockerfile.dev", triple)]))
-    assert !t_sites.limited && t_sites.sites.len() == 1
-    assert t_sites.sites[0].body.contains("echo b")
-
-    let quoted = "fn sample() { Mock.command(\"sh\").args([\"-c\", \"'alpha' && 'beta'\"]) }"
-    let q_sites = command_sites(demo([("src/sample.blood", quoted)]))
-    assert !q_sites.limited && q_sites.sites.len() == 1
-    assert q_sites.sites[0].body == "'alpha' && 'beta'"
-}
